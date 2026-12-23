@@ -23,7 +23,7 @@
   #sizeFill{height:100%;width:0;background:linear-gradient(90deg,#4cff6a,#ffe23b,#ff5b5b);transition:width .3s}
   .tick{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.7}
   #stats{position:absolute;top:calc(8px + env(safe-area-inset-top));left:8px;padding:8px 12px;font-size:17px;line-height:1.5}
-  #board{position:absolute;top:calc(8px + env(safe-area-inset-top));right:8px;padding:8px 10px;width:190px;font-size:14px}
+  #board{position:absolute;top:calc(68px + env(safe-area-inset-top));right:8px;padding:8px 10px;width:190px;font-size:14px}
   #board h4{text-align:center;color:#ffe23b;margin-bottom:3px}
   .row{display:flex;justify-content:space-between;gap:6px;white-space:nowrap;padding:1px 4px;border-radius:6px}
   .row.me{background:#ff9f1c}
@@ -33,8 +33,11 @@
   #toast{position:absolute;top:30%;left:0;right:0;text-align:center;font-size:clamp(22px,4.5vw,38px);font-weight:bold;
     padding:0 12px;opacity:0;transition:opacity .25s,transform .25s;transform:scale(.7)}
   #toast.show{opacity:1;transform:scale(1)}
-  #muteBtn{position:absolute;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));pointer-events:auto;
-    width:40px;height:40px;font-size:18px;cursor:pointer;color:#fff}
+  #topBtns{position:absolute;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));
+    display:flex;gap:8px}
+  .hbtn{pointer-events:auto;width:54px;height:54px;font-size:26px;cursor:pointer;color:#fff;touch-action:none}
+  #pauseMenu{background:rgba(10,20,50,.65)}
+  #pauseMenu .btn{width:min(320px,90vw);font-size:26px;padding:12px 16px}
 
   /* ---------- Touch controls ---------- */
   #touch{position:fixed;inset:0;pointer-events:none}
@@ -79,7 +82,7 @@
     #timer{font-size:26px}
     #sizeText{font-size:11px}
     #coinsBox{font-size:15px;padding:3px 10px;bottom:auto;top:calc(92px + env(safe-area-inset-top));left:8px;transform:none}
-    #muteBtn{bottom:auto;top:calc(130px + env(safe-area-inset-top));right:auto;left:8px}
+    .hbtn{width:50px;height:50px;font-size:24px}
     #prompt{bottom:34%;font-size:14px}
   }
   /* short screens (phone held sideways) */
@@ -94,6 +97,7 @@
     #overStats{font-size:16px;line-height:1.4}
     #overStats div:first-child{font-size:26px !important}
     #board{font-size:11px;width:140px;padding:4px 6px}
+    #pauseMenu .btn{font-size:20px;padding:8px 12px}
   }
 </style>
 </head>
@@ -118,7 +122,10 @@
   <div id="coinsBox" class="panel">🪙 <b id="coinText">0</b></div>
   <div id="prompt" class="panel hidden"></div>
   <div id="toast" class="txt"></div>
-  <button id="muteBtn" class="panel">🔊</button>
+  <div id="topBtns">
+    <button id="muteBtn" class="panel hbtn" aria-label="Sound on or off">🔊</button>
+    <button id="pauseBtn" class="panel hbtn" aria-label="Pause">⏸️</button>
+  </div>
 </div>
 
 <!-- ================= Touch controls ================= -->
@@ -166,6 +173,14 @@
   </div>
 </div>
 
+<!-- ================= Pause menu ================= -->
+<div id="pauseMenu" class="screen hidden">
+  <h2 class="txt">⏸️ Paused</h2>
+  <button id="resumeBtn" class="btn big">RESUME ▶️</button>
+  <button id="restartBtn" class="btn">RESTART 🔄</button>
+  <button id="exitBtn" class="btn">EXIT TO MENU 🏠</button>
+</div>
+
 <!-- ================= Daily bonus ================= -->
 <div id="daily" class="screen hidden">
   <h2 class="txt">🎁 Daily Bonus!</h2>
@@ -205,7 +220,7 @@ const dist2D = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 /* =====================================================================
    2. SAVE DATA (localStorage, safe if blocked)
    ===================================================================== */
-const save = { coins: 0, owned: ["monkey"], skin: "monkey", lastDay: "" };
+const save = { coins: 0, owned: ["monkey"], skin: "monkey", lastDay: "", muted: false };
 try { Object.assign(save, JSON.parse(localStorage.getItem("stealGrowSave") || "{}")); } catch (e) {}
 function persist() {
   try { localStorage.setItem("stealGrowSave", JSON.stringify(save)); } catch (e) {}
@@ -214,7 +229,7 @@ function persist() {
 /* =====================================================================
    3. SOUND (Web Audio, no files)
    ===================================================================== */
-let actx = null, muted = false;
+let actx = null, muted = !!save.muted;
 function initAudio() {
   try {
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -902,6 +917,11 @@ const drag = { id: null, x: 0 };
 
 window.addEventListener("keydown", ev => {
   if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.code) && state === "play") ev.preventDefault();
+  if ((ev.code === "KeyP" || ev.code === "Escape") && (state === "play" || state === "paused")) {
+    ev.preventDefault();
+    if (!ev.repeat) state === "play" ? pauseGame() : resumeGame();
+    return;
+  }
   keys[ev.code] = true;
   if (ev.repeat || state !== "play") return;
   if (ev.code === "Space") jumpBuffer = 0.15;
@@ -982,7 +1002,7 @@ function updatePlayer(dt) {
    12. MATCH FLOW
    ===================================================================== */
 function show(id) {
-  ["menu", "how", "over"].forEach(s => $(s).classList.toggle("hidden", s !== id));
+  ["menu", "how", "over", "pauseMenu"].forEach(s => $(s).classList.toggle("hidden", s !== id));
 }
 function resetEntities(withBots) {
   entities.forEach(removeEntity);
@@ -1002,8 +1022,13 @@ function resetEntities(withBots) {
     entities.push(b);
   });
 }
+function clearParticles() {
+  particles.forEach(p => scene.remove(p.m));
+  particles.length = 0;
+}
 function startGame() {
   initAudio();
+  clearParticles();
   resetEntities(true);
   items.forEach(placeItem);
   state = "play"; timeLeft = MATCH_TIME; lives = 3; coinsEarned = 0; endDelay = 0; jumpBuffer = 0;
@@ -1041,6 +1066,10 @@ function endGame() {
 }
 function goMenu() {
   state = "menu";
+  clearParticles();
+  releaseJoystick();
+  $("hud").classList.add("hidden");
+  $("touch").classList.add("hidden");
   resetEntities(false);
   items.forEach(placeItem);
   show("menu");
@@ -1083,7 +1112,41 @@ $("menuBtn").onclick = goMenu;
 $("howBtn").onclick = () => { initAudio(); show("how"); };
 $("backBtn").onclick = () => show("menu");
 $("claimBtn").onclick = () => { initAudio(); sfx.coin(); $("daily").classList.add("hidden"); };
-$("muteBtn").onclick = ev => { muted = !muted; ev.currentTarget.textContent = muted ? "🔇" : "🔊"; ev.currentTarget.blur(); };
+/* pointerdown (not click) so these work while another finger is on the joystick */
+const showMute = () => { $("muteBtn").textContent = muted ? "🔇" : "🔊"; };
+$("muteBtn").addEventListener("pointerdown", ev => {
+  ev.preventDefault();
+  muted = save.muted = !muted;
+  persist(); showMute();
+});
+showMute();
+
+/* Pause: state "paused" stops the whole simulation (see loop) */
+function clearInput() {
+  for (const k in keys) keys[k] = false;
+  jumpBuffer = 0; drag.id = null;
+  releaseJoystick();
+}
+function pauseGame() {
+  if (state !== "play") return;
+  state = "paused";
+  clearInput();
+  $("toast").classList.remove("show");        // keep popups off the menu
+  show("pauseMenu");
+}
+function resumeGame() {
+  if (state !== "paused") return;
+  state = "play";
+  clearInput();
+  initAudio();
+  if (toastTimer > 0) $("toast").classList.add("show");
+  show(null);
+  if (document.activeElement) document.activeElement.blur();  // so SPACE does not click buttons
+}
+$("pauseBtn").addEventListener("pointerdown", ev => { ev.preventDefault(); pauseGame(); });
+$("resumeBtn").onclick = resumeGame;
+$("restartBtn").onclick = startGame;
+$("exitBtn").onclick = goMenu;
 
 /* =====================================================================
    13. UPDATE + RENDER
@@ -1201,6 +1264,7 @@ function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
+  if (state === "paused") { renderer.render(scene, camera); return; }  // frozen
   const steps = Math.max(1, Math.ceil(dt / 0.02)), h = dt / steps;  // small steps = no falling through
   for (let i = 0; i < steps; i++) {
     updateWorld(h);
